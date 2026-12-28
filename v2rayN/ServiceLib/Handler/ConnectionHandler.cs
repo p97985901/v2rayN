@@ -303,7 +303,13 @@ public static class ConnectionHandler
                 "invalid JSON response", sourceUrl: url);
         }
 
-        var raw = IpInfoResultFrom(ipInfo);
+        var rawResult = IpInfoResultFrom(ipInfo);
+        if (rawResult == null)
+        {
+            return ExitLookupResult.Failure(ExitLookupFailureKind.InvalidResponse,
+                "invalid JSON response", sourceUrl: url);
+        }
+        var raw = rawResult.Value;
         var exit = raw.ToExitInfo();
         if (exit != null)
         {
