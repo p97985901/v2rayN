@@ -285,12 +285,16 @@ public partial class StatusBarViewModel : MyReactiveObject
         var result = await Task.Run(ConnectionHandler.RunAvailabilityCheck);
         var msg = string.Format(ResUI.TestMeOutput, result.Time, result.Ip);
 
-        var ip = result.GetValidIp();
-        if (ip.IsNotEmpty())
+        if (result.Exit != null)
         {
-            ProfileExManager.Instance.SetTestIpInfo(item.IndexId, ip);
+            ProfileExManager.Instance.SetTestExitInfo(item.IndexId, result.Exit);
         }
-        if (result.Time > 0)
+        else if (result.GetValidIp().IsNotEmpty() && result.Time > 0)
+        {
+            // No usable public exit was observed through this line.
+            ProfileExManager.Instance.SetTestExitInfo(item.IndexId, null);
+        }
+        if (result.Time != 0)
         {
             ProfileExManager.Instance.SetTestDelay(item.IndexId, result.Time);
         }

@@ -128,7 +128,7 @@
                             Binding="{Binding SubRemarks}"
                             Header="{x:Static resx:ResUI.LvSubscription}"
                             Tag="SubRemarks" />
-                        <DataGridTemplateColumn SortMemberPath="Delay" Tag="Delay">
+                        <DataGridTemplateColumn Width="170" SortMemberPath="Delay" Tag="Delay">
                             <DataGridTemplateColumn.Header>
                                 <TextBlock Text="{x:Static resx:ResUI.LvTestDelay}" />
                             </DataGridTemplateColumn.Header>

@@ -387,6 +387,24 @@
   <data name="FillServerAddressCustom" xml:space="preserve">
     <value>请浏览导入配置</value>
   </data>
+  <data name="RealDelayTimeout" xml:space="preserve">
+    <value>超时</value>
+  </data>
+  <data name="RealDelayFailed" xml:space="preserve">
+    <value>失败</value>
+  </data>
+  <data name="RealDelayBest" xml:space="preserve">
+    <value>最佳</value>
+  </data>
+  <data name="ExitUnknown" xml:space="preserve">
+    <value>出口未知</value>
+  </data>
+  <data name="ExitIpFormat" xml:space="preserve">
+    <value>出口 IP {0} · {1}</value>
+  </data>
+  <data name="ExitIpFormatNoCity" xml:space="preserve">
+    <value>出口 IP {0}</value>
+  </data>
   <data name="Speedtesting" xml:space="preserve">
     <value>测试中...</value>
   </data>

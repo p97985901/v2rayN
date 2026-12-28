@@ -287,18 +287,78 @@ public partial class ProfilesViewModel : MyReactiveObject
             return;
         }
 
-        if (result.Delay.IsNotEmpty())
+        // A "best" broadcast clears the mark on every other line first.
+        if (result.IsBestDelay)
         {
-            item.Delay = result.Delay.ToInt();
-            item.DelayVal = result.Delay ?? string.Empty;
+            foreach (var other in ProfileItems)
+            {
+                if (other.IndexId != item.IndexId && other.IsBestDelay)
+                {
+                    other.IsBestDelay = false;
+                    // Drop the "★最佳" suffix from its displayed delay too.
+                    other.DelayVal = ExitInfoFormatter.FormatDelayLine(other.Delay, other.ExitCountryCode, false);
+                }
+            }
         }
+
+        // Parse a non-real IpInfo payload (availability check) before
+        // formatting the delay, so the delay line can use its country too.
+        ExitInfo? parsedExit = null;
+        if (!result.IsRealDelay && result.IpInfo.IsNotEmpty())
+        {
+            parsedExit = ExitInfoFormatter.ParseLegacyIpInfo(result.IpInfo);
+        }
+
+        if (result.IsRealDelay)
+        {
+            var storedDelay = result.DelayMs ?? result.Delay.ToInt();
+            item.Delay = storedDelay;
+            item.ExitIp = result.ExitIp ?? string.Empty;
+            item.ExitCountryCode = result.ExitCountryCode ?? string.Empty;
+            item.ExitCity = result.ExitCity ?? string.Empty;
+            item.IsBestDelay = result.IsBestDelay && storedDelay > 0;
+            item.DelayVal = ExitInfoFormatter.FormatDelayLine(storedDelay, item.ExitCountryCode, item.IsBestDelay);
+        }
+        else if (result.Delay.IsNotEmpty())
+        {
+            if (int.TryParse(result.Delay, out var delayValue))
+            {
+                item.Delay = delayValue;
+                if (parsedExit != null)
+                {
+                    item.ExitIp = parsedExit.Ip;
+                    item.ExitCountryCode = parsedExit.CountryCode ?? string.Empty;
+                    item.ExitCity = parsedExit.City ?? string.Empty;
+                }
+                if (delayValue <= 0)
+                {
+                    item.IsBestDelay = false;
+                }
+                item.DelayVal = ExitInfoFormatter.FormatDelayLine(delayValue, item.ExitCountryCode, item.IsBestDelay);
+            }
+            else
+            {
+                // Status text such as "测试中..." / "跳过测试".
+                item.Delay = 0;
+                item.DelayVal = result.Delay ?? string.Empty;
+                item.IsBestDelay = false;
+            }
+        }
+
         if (result.Speed.IsNotEmpty())
         {
             item.SpeedVal = result.Speed ?? string.Empty;
         }
         if (result.IpInfo.IsNotEmpty())
         {
-            item.IpInfo = result.IpInfo ?? string.Empty;
+            item.IpInfo = parsedExit != null
+                ? parsedExit.FormatExitLine()
+                : ExitInfoFormatter.FormatStoredIpInfo(result.IpInfo);
+            if (!result.IsRealDelay && parsedExit != null && result.Delay.IsNotEmpty()
+                && int.TryParse(result.Delay, out var availabilityDelay) && availabilityDelay > 0)
+            {
+                item.DelayVal = ExitInfoFormatter.FormatDelayLine(availabilityDelay, item.ExitCountryCode, item.IsBestDelay);
+            }
         }
         await Task.CompletedTask;
     }
@@ -426,14 +486,32 @@ public partial class ProfilesViewModel : MyReactiveObject
                         Sort = t33?.Sort ?? 0,
                         Delay = t33?.Delay ?? 0,
                         Speed = t33?.Speed ?? 0,
-                        DelayVal = t33?.Delay != 0 ? $"{t33?.Delay}" : string.Empty,
+                        DelayVal = t33 == null
+                            ? string.Empty
+                            : ExitInfoFormatter.FormatDelayLine(t33.Delay,
+                                ConfigDbQuery.ResolveExitInfo(t33)?.CountryCode ?? ConfigDbQuery.ResolveExitCountryCode(t33),
+                                t33.IsBestDelay && t33.Delay > 0),
                         SpeedVal = t33?.Speed > 0 ? $"{t33?.Speed}" : t33?.Message ?? string.Empty,
-                        IpInfo = t33?.IpInfo ?? string.Empty,
+                        IpInfo = ConfigDbQuery.FormatStoredIpInfo(t33),
+                        ExitIp = ConfigDbQuery.ResolveExitInfo(t33)?.Ip ?? string.Empty,
+                        ExitCountryCode = ConfigDbQuery.ResolveExitCountryCode(t33),
+                        ExitCity = ConfigDbQuery.ResolveExitInfo(t33)?.City ?? string.Empty,
+                        IsBestDelay = t33?.IsBestDelay == true && (t33?.Delay ?? 0) > 0,
                         TodayDown = t22 == null ? "" : Utils.HumanFy(t22.TodayDown),
                         TodayUp = t22 == null ? "" : Utils.HumanFy(t22.TodayUp),
                         TotalDown = t22 == null ? "" : Utils.HumanFy(t22.TotalDown),
                         TotalUp = t22 == null ? "" : Utils.HumanFy(t22.TotalUp)
                     }).OrderBy(t => t.Sort).ToList();
+
+        // Country search (and the original substring search) applied to the
+        // joined models so a known real exit country is available here.
+        // ProfileModels already applies the same rule; this is idempotent.
+        if (filter.IsNotEmpty())
+        {
+            lstModel = lstModel
+                .Where(t => CountryCatalog.MatchesSearch(filter, t.Remarks, t.Address, t.ExitCountryCode))
+                .ToList();
+        }
 
         return lstModel;
     }

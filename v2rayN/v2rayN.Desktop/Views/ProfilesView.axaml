@@ -275,6 +275,7 @@
                         IsReadOnly="True"
                         Tag="SubRemarks" />
                     <DataGridTemplateColumn
+                        Width="170"
                         Header="{x:Static resx:ResUI.LvTestDelay}"
                         SortMemberPath="Delay"
                         Tag="DelayVal">
@@ -297,6 +298,7 @@
                         Tag="SpeedVal" />
 
                     <DataGridTemplateColumn
+                        Width="190"
                         Header="{x:Static resx:ResUI.LvTestIpInfo}"
                         SortMemberPath="IpInfo"
                         Tag="IpInfo">

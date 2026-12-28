@@ -155,7 +155,7 @@
                             ExName="SubRemarks"
                             Header="{x:Static resx:ResUI.LvSubscription}" />
                         <base:MyDGTextColumn
-                            Width="100"
+                            Width="170"
                             Binding="{Binding DelayVal}"
                             ExName="Delay"
                             Header="{x:Static resx:ResUI.LvTestDelay}"

@@ -105,6 +105,23 @@ public class HttpClientHelper
         return handler;
     }
 
+    /// <summary>
+    /// A proxy handler that never pools connections: every request pays the
+    /// full cost of connecting through the local proxy port (SOCKS tunnel
+    /// establishment to the target plus the proxy protocol/TLS handshake),
+    /// which is what a real-delay measurement must time. Dispose the handler
+    /// (and its HttpClient) after a single request.
+    /// </summary>
+    public static SocketsHttpHandler CreateFreshProxySocketsHttpHandler(int port)
+    {
+        var handler = CreateProxySocketsHttpHandler(port);
+        handler.PooledConnectionLifetime = TimeSpan.Zero;
+        handler.PooledConnectionIdleTimeout = TimeSpan.Zero;
+        handler.MaxConnectionsPerServer = 1;
+        handler.ConnectTimeout = Global.LocalFetch;
+        return handler;
+    }
+
     public HttpMessageHandler CreateFallbackHandler(bool preferProxy)
     {
         var primaryHandler = preferProxy ? ProxyHandler : DirectHandler;

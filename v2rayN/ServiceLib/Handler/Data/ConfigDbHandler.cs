@@ -838,7 +838,7 @@ public static class ConfigDbHandler
                 EServerColName.Port => lstProfile.OrderBy(t => t.Port).ToList(),
                 EServerColName.Network => lstProfile.OrderBy(t => t.Network).ToList(),
                 EServerColName.StreamSecurity => lstProfile.OrderBy(t => t.StreamSecurity).ToList(),
-                EServerColName.DelayVal => lstProfile.OrderBy(t => t.Delay).ToList(),
+                EServerColName.DelayVal => lstProfile.OrderBy(t => RealDelayUtils.AscendingSortKey(t.Delay)).ToList(),
                 EServerColName.SpeedVal => lstProfile.OrderBy(t => t.Speed).ToList(),
                 EServerColName.IpInfo => lstProfile.OrderBy(t => t.IpInfo).ToList(),
                 EServerColName.SubRemarks => lstProfile.OrderBy(t => t.SubRemarks).ToList(),
@@ -859,7 +859,7 @@ public static class ConfigDbHandler
                 EServerColName.Port => lstProfile.OrderByDescending(t => t.Port).ToList(),
                 EServerColName.Network => lstProfile.OrderByDescending(t => t.Network).ToList(),
                 EServerColName.StreamSecurity => lstProfile.OrderByDescending(t => t.StreamSecurity).ToList(),
-                EServerColName.DelayVal => lstProfile.OrderByDescending(t => t.Delay).ToList(),
+                EServerColName.DelayVal => lstProfile.OrderBy(t => RealDelayUtils.DescendingSortKey(t.Delay)).ToList(),
                 EServerColName.SpeedVal => lstProfile.OrderByDescending(t => t.Speed).ToList(),
                 EServerColName.IpInfo => lstProfile.OrderByDescending(t => t.IpInfo).ToList(),
                 EServerColName.SubRemarks => lstProfile.OrderByDescending(t => t.SubRemarks).ToList(),
@@ -1377,7 +1377,7 @@ public static class ConfigDbHandler
         var lstProfileExs = await ProfileExManager.Instance.GetProfileExs();
         var lstProfile = (from t in lstModel
                           join t2 in lstProfileExs on t.IndexId equals t2.IndexId
-                          where t2.Delay == -1
+                          where t2.Delay < 0
                           select t).ToList();
 
         await RemoveServers(JsonUtils.Deserialize<List<ProfileItem>>(JsonUtils.Serialize(lstProfile)));

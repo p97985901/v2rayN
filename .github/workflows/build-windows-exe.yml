@@ -1,0 +1,75 @@
+name: Build Windows exe
+
+# Windows-only build for this branch: a single win-x64 job (no platform or
+# architecture matrix). Unit tests run first on the same Windows runner,
+# then the WPF desktop client is published as a self-contained win-x64 exe
+# (plus AmazTool) and uploaded as a workflow artifact.
+
+on:
+  push:
+    branches:
+      - arena/6630c8b3-v2rayn
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-exe:
+    name: Windows exe (win-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build ServiceLib, tests and Desktop (compile check)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build ./v2rayN/ServiceLib/ServiceLib.csproj -c Release
+          dotnet build ./v2rayN/ServiceLib.Tests/ServiceLib.Tests.csproj -c Release
+          dotnet build ./v2rayN/v2rayN.Desktop/v2rayN.Desktop.csproj -c Release
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet test --project ./v2rayN/ServiceLib.Tests -c Release --no-build \
+            --results-directory ./TestResults -- --report-trx
+
+      - name: Publish AmazTool (win-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish ./v2rayN/AmazTool/AmazTool.csproj -c Release -r win-x64 \
+            -p:SelfContained=true -p:PublishTrimmed=true -o ./publish/win-x64
+
+      - name: Publish v2rayN Windows (win-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish ./v2rayN/v2rayN.Windows/v2rayN.Windows.csproj -c Release -r win-x64 \
+            -p:SelfContained=true -p:EnableWindowsTargeting=true -o ./publish/win-x64
+
+      - name: Remove debug symbols and verify exe
+        shell: bash
+        run: |
+          set -euo pipefail
+          find ./publish/win-x64 -type f -name '*.pdb' -delete || true
+          find ./publish/win-x64 -type f -name '*.dbg' -delete || true
+          test -s ./publish/win-x64/v2rayN.exe
+          ls -lh ./publish/win-x64/v2rayN.exe ./publish/win-x64/AmazTool.exe
+
+      - name: Upload Windows exe artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2rayN-windows-x64
+          path: publish/win-x64
+          if-no-files-found: error

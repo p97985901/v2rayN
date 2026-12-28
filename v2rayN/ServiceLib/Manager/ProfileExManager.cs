@@ -170,6 +170,76 @@ public class ProfileExManager
         IndexIdEnqueue(indexId);
     }
 
+    /// <summary>
+    /// Stores the structured real exit (public IP / country code / city) and
+    /// the formatted exit line shown in the IpInfo column. A null exit (geo-IP
+    /// failed or the returned address was fake/private/CGNAT/loopback) clears
+    /// the structured fields and shows "出口未知" instead of a fake exit.
+    /// </summary>
+    public void SetTestExitInfo(string indexId, ExitInfo? exit)
+    {
+        var profileEx = GetProfileExItem(indexId);
+
+        profileEx.ExitIp = exit?.Ip;
+        profileEx.ExitCountryCode = exit?.CountryCode;
+        profileEx.ExitCity = exit?.City;
+        profileEx.IpInfo = ExitInfoFormatter.FormatExitLine(exit);
+        IndexIdEnqueue(indexId);
+    }
+
+    /// <summary>
+    /// Marks exactly one of the candidate lines as the fastest real-delay
+    /// line and clears the best flag on all other candidates.
+    /// </summary>
+    public void SetBestDelay(string bestIndexId, IEnumerable<string>? candidateIndexIds)
+    {
+        if (candidateIndexIds != null)
+        {
+            foreach (var candidateId in candidateIndexIds)
+            {
+                if (candidateId.IsNullOrEmpty())
+                {
+                    continue;
+                }
+                var item = GetProfileExItem(candidateId);
+                item.IsBestDelay = string.Equals(candidateId, bestIndexId, StringComparison.Ordinal);
+                IndexIdEnqueue(candidateId);
+            }
+        }
+        if (bestIndexId.IsNotEmpty())
+        {
+            var best = GetProfileExItem(bestIndexId);
+            best.IsBestDelay = true;
+            IndexIdEnqueue(bestIndexId);
+        }
+    }
+
+    public void ClearBestDelay(string indexId)
+    {
+        if (indexId.IsNullOrEmpty())
+        {
+            return;
+        }
+        var profileEx = GetProfileExItem(indexId);
+        if (profileEx.IsBestDelay)
+        {
+            profileEx.IsBestDelay = false;
+            IndexIdEnqueue(indexId);
+        }
+    }
+
+    public void ClearBestDelay(IEnumerable<string>? indexIds)
+    {
+        if (indexIds == null)
+        {
+            return;
+        }
+        foreach (var indexId in indexIds)
+        {
+            ClearBestDelay(indexId);
+        }
+    }
+
     public void SetSort(string indexId, int sort)
     {
         var profileEx = GetProfileExItem(indexId);

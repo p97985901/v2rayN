@@ -57,7 +57,15 @@ public class ConfigDbQuery
             sql += " and a.subid = ?";
             args.Add(subid);
         }
-        if (filter.IsNotEmpty())
+
+        // A country query (英国 / United Kingdom / GB / UK / USA …) cannot be
+        // expressed as a remarks LIKE: lines with a known real exit must match
+        // by that exit country, which lives in ProfileExItem. Fetch by
+        // subscription only and filter in memory below. Any other filter
+        // keeps the original remarks/address LIKE behaviour.
+        var countryCodes = CountryCatalog.ResolveQueryToCountryCodes(filter);
+        var isCountryQuery = countryCodes.Count > 0;
+        if (filter.IsNotEmpty() && !isCountryQuery)
         {
             var likePattern = $"%{filter}%";
             sql += " and (a.remarks like ? or a.address like ?) ";
@@ -65,7 +73,97 @@ public class ConfigDbQuery
             args.Add(likePattern);
         }
 
-        return await SQLiteHelper.Instance.QueryAsync<ProfileItemModel>(sql, args.ToArray());
+        var lstModel = await SQLiteHelper.Instance.QueryAsync<ProfileItemModel>(sql, args.ToArray());
+        if (lstModel == null)
+        {
+            return lstModel;
+        }
+
+        // Populate the stored real-exit fields (used for country filtering
+        // here and as a fallback by the view models' joins).
+        try
+        {
+            var lstProfileExs = await ProfileExManager.Instance.GetProfileExs();
+            foreach (var model in lstModel)
+            {
+                var profileEx = lstProfileExs.FirstOrDefault(t => t.IndexId == model.IndexId);
+                if (profileEx == null)
+                {
+                    continue;
+                }
+                model.ExitIp = ResolveExitInfo(profileEx)?.Ip ?? string.Empty;
+                model.ExitCountryCode = ResolveExitCountryCode(profileEx);
+                model.ExitCity = ResolveExitInfo(profileEx)?.City ?? string.Empty;
+                model.IsBestDelay = profileEx.IsBestDelay;
+                model.Delay = profileEx.Delay;
+                model.Speed = profileEx.Speed;
+                model.DelayVal = ExitInfoFormatter.FormatDelayLine(profileEx.Delay,
+                    model.ExitCountryCode, profileEx.IsBestDelay && profileEx.Delay > 0);
+                model.SpeedVal = profileEx.Speed > 0 ? $"{profileEx.Speed}" : profileEx.Message ?? string.Empty;
+                model.IpInfo = FormatStoredIpInfo(profileEx);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog("ConfigDbQuery", ex);
+        }
+
+        if (isCountryQuery)
+        {
+            lstModel = lstModel
+                .Where(model => CountryCatalog.MatchesCountryQuery(filter, model.Remarks, model.ExitCountryCode))
+                .ToList();
+        }
+
+        return lstModel;
+    }
+
+    /// <summary>
+    /// Real exit country code stored for a line: the structured field when
+    /// present, otherwise parsed back from the legacy IpInfo display string
+    /// written by older builds.
+    /// </summary>
+    internal static string ResolveExitCountryCode(ProfileExItem? profileEx)
+    {
+        if (profileEx == null)
+        {
+            return string.Empty;
+        }
+        if (profileEx.ExitCountryCode.IsNotEmpty())
+        {
+            return CountryCatalog.NormalizeCode(profileEx.ExitCountryCode) ?? profileEx.ExitCountryCode;
+        }
+        var legacyExit = ExitInfoFormatter.ParseLegacyIpInfo(profileEx.IpInfo);
+        return legacyExit?.CountryCode ?? string.Empty;
+    }
+
+    internal static ExitInfo? ResolveExitInfo(ProfileExItem? profileEx)
+    {
+        if (profileEx == null)
+        {
+            return null;
+        }
+        if (profileEx.ExitIp.IsNotEmpty() && PublicIpUtils.IsPublicIp(profileEx.ExitIp))
+        {
+            var exit = ExitInfo.TryCreate(profileEx.ExitIp, profileEx.ExitCountryCode, profileEx.ExitCity);
+            if (exit != null)
+            {
+                return exit;
+            }
+        }
+        return ExitInfoFormatter.ParseLegacyIpInfo(profileEx.IpInfo);
+    }
+
+    internal static string FormatStoredIpInfo(ProfileExItem? profileEx)
+    {
+        if (profileEx == null)
+        {
+            return string.Empty;
+        }
+        var exit = ResolveExitInfo(profileEx);
+        return exit != null
+            ? exit.FormatExitLine()
+            : ExitInfoFormatter.FormatStoredIpInfo(profileEx.IpInfo);
     }
 
     public static async Task<ProfileItem?> GetProfileItem(string indexId)

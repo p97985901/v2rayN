@@ -202,10 +202,25 @@ public partial class ProfilesSelectViewModel : MyReactiveObject, ICloseable
                         Sort = t33?.Sort ?? 0,
                         Delay = t33?.Delay ?? 0,
                         Speed = t33?.Speed ?? 0,
-                        DelayVal = t33?.Delay != 0 ? $"{t33?.Delay}" : string.Empty,
+                        DelayVal = t33 == null
+                            ? string.Empty
+                            : ExitInfoFormatter.FormatDelayLine(t33.Delay,
+                                ConfigDbQuery.ResolveExitInfo(t33)?.CountryCode ?? ConfigDbQuery.ResolveExitCountryCode(t33),
+                                t33.IsBestDelay && t33.Delay > 0),
                         SpeedVal = t33?.Speed > 0 ? $"{t33?.Speed}" : t33?.Message ?? string.Empty,
-                        IpInfo = t33?.IpInfo ?? string.Empty,
+                        IpInfo = ConfigDbQuery.FormatStoredIpInfo(t33),
+                        ExitIp = ConfigDbQuery.ResolveExitInfo(t33)?.Ip ?? string.Empty,
+                        ExitCountryCode = ConfigDbQuery.ResolveExitCountryCode(t33),
+                        ExitCity = ConfigDbQuery.ResolveExitInfo(t33)?.City ?? string.Empty,
+                        IsBestDelay = t33?.IsBestDelay == true && (t33?.Delay ?? 0) > 0,
                     }).OrderBy(t => t.Sort).ToList();
+
+        if (filter.IsNotEmpty())
+        {
+            lstModel = lstModel
+                .Where(t => CountryCatalog.MatchesSearch(filter, t.Remarks, t.Address, t.ExitCountryCode))
+                .ToList();
+        }
 
         // Apply ConfigType filter (include or exclude)
         if (FilterConfigTypes is { Count: > 0 })
@@ -296,9 +311,22 @@ public partial class ProfilesSelectViewModel : MyReactiveObject, ICloseable
             return prop.GetValue(x);
         }
 
-        IEnumerable<ProfileItemModel> sorted = asc
-            ? ProfileItems.OrderBy(KeySelector, comparer)
-            : ProfileItems.OrderByDescending(KeySelector, comparer);
+        IEnumerable<ProfileItemModel> sorted;
+        if (colName == nameof(EServerColName.DelayVal))
+        {
+            // DelayVal is a formatted display string ("97 ms 🇬🇧 英国 ★最佳",
+            // "超时", "失败"); sort by the numeric real delay instead, with
+            // timeouts/failures/untested lines last in both directions.
+            sorted = asc
+                ? ProfileItems.OrderBy(x => RealDelayUtils.AscendingSortKey(x.Delay))
+                : ProfileItems.OrderBy(x => RealDelayUtils.DescendingSortKey(x.Delay));
+        }
+        else
+        {
+            sorted = asc
+                ? ProfileItems.OrderBy(KeySelector, comparer)
+                : ProfileItems.OrderByDescending(KeySelector, comparer);
+        }
 
         var list = sorted.ToList();
         ProfileItems.ReplaceRange(list);

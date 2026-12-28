@@ -89,6 +89,9 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
     {
         var lstSelected = await GetClearItem(actionType, selecteds);
         var completedIds = new ConcurrentDictionary<string, byte>();
+        // Real-ping results for this whole run, shared across batches and the
+        // failed-part retests so the fastest line of the run can be marked.
+        RealDelayCollector? realDelayCollector = null;
 
         try
         {
@@ -99,7 +102,8 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
                     break;
 
                 case ESpeedActionType.Realping:
-                    await RunRealPingBatchAsync(lstSelected, completedIds, 0, ct);
+                    realDelayCollector = new RealDelayCollector();
+                    await RunRealPingBatchAsync(lstSelected, completedIds, 0, ct, realDelayCollector);
                     break;
 
                 case ESpeedActionType.UdpTest:
@@ -107,13 +111,20 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
                     break;
 
                 case ESpeedActionType.Speedtest:
-                    await RunMixedTestAsync(lstSelected, completedIds, 1, true, ct);
+                    realDelayCollector = new RealDelayCollector();
+                    await RunMixedTestAsync(lstSelected, completedIds, 1, true, ct, realDelayCollector);
                     break;
 
                 case ESpeedActionType.Mixedtest:
+                    realDelayCollector = new RealDelayCollector();
                     await RunMixedTestAsync(lstSelected, completedIds, _config.SpeedTestItem.MixedConcurrencyCount, true,
-                        ct);
+                        ct, realDelayCollector);
                     break;
+            }
+
+            if (realDelayCollector != null)
+            {
+                await EmitBestDelayAsync(realDelayCollector, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -177,6 +188,9 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 
     private async Task SetTestResultAsync(List<ServerTestItem> lstSelected, ESpeedActionType actionType, string message)
     {
+        // A new (or cancelled) run must not keep the previous run's "best" mark.
+        ProfileExManager.Instance.ClearBestDelay(lstSelected.Select(it => it.IndexId).ToList());
+
         foreach (var it in lstSelected)
         {
             switch (actionType)
@@ -242,7 +256,8 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
     }
 
     private async Task RunRealPingBatchAsync(List<ServerTestItem> lstSelected,
-        ConcurrentDictionary<string, byte> completedIds, int pageSize = 0, CancellationToken ct = default)
+        ConcurrentDictionary<string, byte> completedIds, int pageSize = 0, CancellationToken ct = default,
+        RealDelayCollector? collector = null)
     {
         if (pageSize <= 0)
         {
@@ -253,7 +268,7 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         List<ServerTestItem> lstFailed = [];
         foreach (var lst in lstTest)
         {
-            var ret = await RunRealPingAsync(lst, completedIds, ct);
+            var ret = await RunRealPingAsync(lst, completedIds, ct, collector);
             if (ret == false)
             {
                 lstFailed.AddRange(lst);
@@ -271,17 +286,18 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 
             if (pageSizeNext > _config.SpeedTestItem.MixedConcurrencyCount)
             {
-                await RunRealPingBatchAsync(lstFailed, completedIds, pageSizeNext, ct);
+                await RunRealPingBatchAsync(lstFailed, completedIds, pageSizeNext, ct, collector);
             }
             else
             {
-                await RunMixedTestAsync(lstSelected, completedIds, _config.SpeedTestItem.MixedConcurrencyCount, false, ct);
+                await RunMixedTestAsync(lstSelected, completedIds, _config.SpeedTestItem.MixedConcurrencyCount, false, ct, collector);
             }
         }
     }
 
     private async Task<bool> RunRealPingAsync(List<ServerTestItem> selecteds,
-        ConcurrentDictionary<string, byte> completedIds, CancellationToken ct = default)
+        ConcurrentDictionary<string, byte> completedIds, CancellationToken ct = default,
+        RealDelayCollector? collector = null)
     {
         ProcessService processService = null;
         try
@@ -310,7 +326,7 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 
                 try
                 {
-                    await DoRealPing(it, completedIds, innerCt);
+                    await DoRealPing(it, completedIds, innerCt, collector);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -433,7 +449,7 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 
     private async Task RunMixedTestAsync(List<ServerTestItem> selecteds,
         ConcurrentDictionary<string, byte> completedIds, int concurrencyCount, bool blSpeedTest,
-        CancellationToken ct = default)
+        CancellationToken ct = default, RealDelayCollector? collector = null)
     {
         var parallelOptions = new ParallelOptions
         {
@@ -457,7 +473,7 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 
                 await Task.Delay(1000, innerCt);
 
-                var delay = await DoRealPing(it, completedIds, innerCt);
+                var delay = await DoRealPing(it, completedIds, innerCt, collector);
                 if (blSpeedTest)
                 {
                     if (delay > 0)
@@ -488,36 +504,49 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         });
     }
 
+    /// <summary>
+    /// Real-delay test for one line: 3 full HTTP round-trips through this
+    /// line's own proxy port (fresh handler per attempt, so tunnel
+    /// establishment and the protocol/TLS handshake are timed on every
+    /// attempt), median of the samples. On success the real public exit is
+    /// fetched through the same line. Returns the stored delay: median ms,
+    /// -2 on timeout, -1 on failure.
+    /// </summary>
     private async Task<int> DoRealPing(ServerTestItem it,
-        ConcurrentDictionary<string, byte> completedIds, CancellationToken ct = default)
+        ConcurrentDictionary<string, byte> completedIds, CancellationToken ct = default,
+        RealDelayCollector? collector = null)
     {
-        var responseTime = -1;
+        var storedDelay = RealDelayUtils.FailedStoredDelay;
+        ExitInfo? exit = null;
+        var hideIpInfo = _config?.UiItem?.HideColumnIpInfo ?? false;
         try
         {
-            using var handler = HttpClientHelper.CreateProxySocketsHttpHandler(it.Port, new());
-            handler.ConnectTimeout = Global.LocalFetch;
-            using var client = new HttpClient(handler, false);
-            responseTime = await ConnectionHandler.GetRealPingTime(client, ct);
-
-            ProfileExManager.Instance.SetTestDelay(it.IndexId, responseTime);
-            await UpdateFunc(it.IndexId, responseTime.ToString());
-
-            if (!_config.UiItem.HideColumnIpInfo && responseTime > 0)
+            var url = _config?.SpeedTestItem?.SpeedPingTestUrl;
+            if (url.IsNullOrEmpty())
             {
-                using var downloadHandle = new DownloadService
-                {
-                    Handler = handler,
-                    DisposeHandler = false,
-                };
-                var ipInfo = await ConnectionHandler.GetIPInfo(downloadHandle, ct);
-                var ipStr = ipInfo?.ToString() ?? Global.None;
-                ProfileExManager.Instance.SetTestIpInfo(it.IndexId, ipStr);
-                await UpdateIpInfoFunc(it.IndexId, ipStr);
+                url = Global.SpeedPingTestUrls.First();
             }
-            else
+
+            var measurement = await RealDelayUtils.MeasureAsync(async attemptCt =>
             {
-                await UpdateIpInfoFunc(it.IndexId, ResUI.SpeedtestingSkip);
+                using var handler = HttpClientHelper.CreateFreshProxySocketsHttpHandler(it.Port);
+                using var client = new HttpClient(handler, false);
+                return await ConnectionHandler.TimeRealPingAttempt(client, url, attemptCt);
+            }, RealDelayUtils.DefaultAttempts, ct);
+            storedDelay = measurement.StoredDelay;
+
+            if (!hideIpInfo && measurement.MedianMs is > 0)
+            {
+                exit = await FetchExitInfoAsync(it.Port, ct);
             }
+
+            ProfileExManager.Instance.SetTestDelay(it.IndexId, storedDelay);
+            if (!hideIpInfo)
+            {
+                ProfileExManager.Instance.SetTestExitInfo(it.IndexId, exit);
+            }
+            collector?.Record(it.IndexId, storedDelay, hideIpInfo ? null : exit);
+            await UpdateRealDelayFunc(it.IndexId, storedDelay, hideIpInfo ? null : exit);
 
             completedIds.TryAdd(it.IndexId, 0);
         }
@@ -525,11 +554,75 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore
+            Logging.SaveLog(_tag, ex);
+            storedDelay = RealDelayUtils.FailedStoredDelay;
+            ProfileExManager.Instance.SetTestDelay(it.IndexId, storedDelay);
+            if (!hideIpInfo)
+            {
+                ProfileExManager.Instance.SetTestExitInfo(it.IndexId, null);
+            }
+            collector?.Record(it.IndexId, storedDelay, null);
+            await UpdateRealDelayFunc(it.IndexId, storedDelay, null);
+            completedIds.TryAdd(it.IndexId, 0);
         }
-        return responseTime;
+        return storedDelay;
+    }
+
+    private async Task<ExitInfo?> FetchExitInfoAsync(int port, CancellationToken ct)
+    {
+        try
+        {
+            using var handler = HttpClientHelper.CreateProxySocketsHttpHandler(port, new());
+            using var downloadHandle = new DownloadService
+            {
+                Handler = handler,
+                DisposeHandler = false,
+            };
+            var ipInfo = await ConnectionHandler.GetIPInfo(downloadHandle, ct);
+            return ipInfo?.ToExitInfo();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+            return null;
+        }
+    }
+
+    private async Task UpdateRealDelayFunc(string indexId, int storedDelay, ExitInfo? exit, bool isBest = false)
+    {
+        var hideIpInfo = _config?.UiItem?.HideColumnIpInfo ?? false;
+        await _updateFunc?.Invoke(new SpeedTestResult
+        {
+            IndexId = indexId,
+            Delay = ExitInfoFormatter.FormatDelayLine(storedDelay, exit?.CountryCode, isBest),
+            DelayMs = storedDelay,
+            IsRealDelay = true,
+            IsBestDelay = isBest,
+            ExitIp = exit?.Ip,
+            ExitCountryCode = exit?.CountryCode,
+            ExitCity = exit?.City,
+            IpInfo = hideIpInfo ? ResUI.SpeedtestingSkip : ExitInfoFormatter.FormatExitLine(exit),
+        });
+    }
+
+    private async Task EmitBestDelayAsync(RealDelayCollector collector, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var bestId = collector.BestId;
+        if (bestId.IsNullOrEmpty())
+        {
+            return;
+        }
+
+        ProfileExManager.Instance.SetBestDelay(bestId, collector.Delays.Keys);
+        var exit = collector.TryGetExit(bestId, out var bestExit) ? bestExit : null;
+        await UpdateRealDelayFunc(bestId, collector.Delays[bestId], exit, isBest: true);
     }
 
     private async Task DoSpeedTest(ServerTestItem it,
@@ -657,5 +750,35 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
     private async Task UpdateIpInfoFunc(string indexId, string ip)
     {
         await _updateFunc?.Invoke(new() { IndexId = indexId, IpInfo = ip });
+    }
+}
+
+/// <summary>
+/// Collects the real delays (and observed exits) of one whole speedtest run
+/// across all batches/retests so the fastest line can be marked "best" at
+/// the end of the run.
+/// </summary>
+internal sealed class RealDelayCollector
+{
+    private readonly ConcurrentDictionary<string, int> _delays = new();
+    private readonly ConcurrentDictionary<string, ExitInfo?> _exits = new();
+
+    public IReadOnlyDictionary<string, int> Delays => _delays;
+
+    public string? BestId => RealDelayUtils.FindBestDelayId(_delays);
+
+    public void Record(string indexId, int storedDelay, ExitInfo? exit)
+    {
+        if (indexId.IsNullOrEmpty())
+        {
+            return;
+        }
+        _delays[indexId] = storedDelay;
+        _exits[indexId] = exit;
+    }
+
+    public bool TryGetExit(string indexId, out ExitInfo? exit)
+    {
+        return _exits.TryGetValue(indexId, out exit);
     }
 }

@@ -2903,7 +2903,61 @@ namespace ServiceLib.Resx {
                 return ResourceManager.GetString("SpeedDisplayText", resourceCulture);
             }
         }
-        
+
+        /// <summary>
+        ///   查找类似 Timeout 的本地化字符串。
+        /// </summary>
+        public static string RealDelayTimeout {
+            get {
+                return ResourceManager.GetString("RealDelayTimeout", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Failed 的本地化字符串。
+        /// </summary>
+        public static string RealDelayFailed {
+            get {
+                return ResourceManager.GetString("RealDelayFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Best 的本地化字符串。
+        /// </summary>
+        public static string RealDelayBest {
+            get {
+                return ResourceManager.GetString("RealDelayBest", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Exit unknown 的本地化字符串。
+        /// </summary>
+        public static string ExitUnknown {
+            get {
+                return ResourceManager.GetString("ExitUnknown", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Exit IP {0} · {1} 的本地化字符串。
+        /// </summary>
+        public static string ExitIpFormat {
+            get {
+                return ResourceManager.GetString("ExitIpFormat", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Exit IP {0} 的本地化字符串。
+        /// </summary>
+        public static string ExitIpFormatNoCity {
+            get {
+                return ResourceManager.GetString("ExitIpFormatNoCity", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   查找类似 Testing... 的本地化字符串。
         /// </summary>
@@ -2912,7 +2966,7 @@ namespace ServiceLib.Resx {
                 return ResourceManager.GetString("Speedtesting", resourceCulture);
             }
         }
-        
+
         /// <summary>
         ///   查找类似 Test completed 的本地化字符串。
         /// </summary>

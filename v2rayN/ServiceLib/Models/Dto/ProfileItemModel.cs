@@ -28,6 +28,19 @@ public partial class ProfileItemModel : ReactiveObject
     [Reactive]
     public partial string IpInfo { get; set; }
 
+    // Real exit observed through this line (empty when unknown).
+    [Reactive]
+    public partial string ExitIp { get; set; }
+
+    [Reactive]
+    public partial string ExitCountryCode { get; set; }
+
+    [Reactive]
+    public partial string ExitCity { get; set; }
+
+    [Reactive]
+    public partial bool IsBestDelay { get; set; }
+
     [Reactive]
     public partial string TodayUp { get; set; }
 

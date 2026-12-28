@@ -321,7 +321,7 @@
                         ExName="SubRemarks"
                         Header="{x:Static resx:ResUI.LvSubscription}" />
                     <base:MyDGTextColumn
-                        Width="100"
+                        Width="170"
                         Binding="{Binding DelayVal}"
                         ExName="DelayVal"
                         Header="{x:Static resx:ResUI.LvTestDelay}"
@@ -354,7 +354,7 @@
 
                     <base:MyDGTextColumn
                         x:Name="colIpInfo"
-                        Width="100"
+                        Width="190"
                         Binding="{Binding IpInfo}"
                         ExName="IpInfo"
                         Header="{x:Static resx:ResUI.LvTestIpInfo}" />

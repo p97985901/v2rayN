@@ -711,8 +711,14 @@ public partial class MainWindowViewModel : MyReactiveObject
                 await ProfilesViewModel.SetSpeedTestResult(new()
                 {
                     IndexId = profileItem.IndexId,
-                    IpInfo = result.Ip,
-                    Delay = result.Time > 0 ? result.Time.ToString() : null
+                    IpInfo = result.Exit?.FormatExitLine()
+                        ?? (result.Time != 0 ? ExitInfoFormatter.ExitUnknownLabel : result.Ip),
+                    Delay = result.Time != 0 ? result.Time.ToString() : null,
+                    DelayMs = result.Time,
+                    IsRealDelay = true,
+                    ExitIp = result.Exit?.Ip,
+                    ExitCountryCode = result.Exit?.CountryCode,
+                    ExitCity = result.Exit?.City
                 });
             });
 
