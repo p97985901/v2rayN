@@ -107,7 +107,7 @@ public static class PublicIpUtils
             return false;
         }
         var ip = Unmap(address);
-        if (ip.IsLoopback || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
         {
             return false;
         }
