@@ -285,7 +285,11 @@ public partial class StatusBarViewModel : MyReactiveObject
         var result = await Task.Run(ConnectionHandler.RunAvailabilityCheck);
         var msg = string.Format(ResUI.TestMeOutput, result.Time, result.Ip);
 
-        if (result.Exit != null)
+        if (result.ExitLookup != null)
+        {
+            ProfileExManager.Instance.SetTestExitLookup(item.IndexId, result.ExitLookup);
+        }
+        else if (result.Exit != null)
         {
             ProfileExManager.Instance.SetTestExitInfo(item.IndexId, result.Exit);
         }

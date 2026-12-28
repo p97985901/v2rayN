@@ -1,5 +1,65 @@
 namespace ServiceLib.Services;
 
+/// <summary>Why downloading a string failed, kept structured for concrete error reporting.</summary>
+public enum DownloadFailureKind
+{
+    None,
+    Timeout,
+    HttpStatus,
+    Network,
+    InvalidUrl,
+    EmptyResponse,
+    Unknown,
+}
+
+/// <summary>
+/// Result of <see cref="DownloadService.TryDownloadStringDetailedAsync"/>:
+/// the downloaded content on success, or the concrete failure (HTTP status
+/// code, timeout, network error…) when both downloaders failed.
+/// </summary>
+public sealed record DownloadStringResult(
+    string? Content,
+    DownloadFailureKind FailureKind = DownloadFailureKind.None,
+    string? ErrorMessage = null,
+    int? HttpStatusCode = null)
+{
+    public bool Success => Content.IsNotEmpty();
+
+    public static DownloadStringResult Ok(string content)
+    {
+        return new DownloadStringResult(content);
+    }
+
+    public static DownloadStringResult Failure(DownloadFailureKind kind, string? message, int? httpStatusCode = null)
+    {
+        return new DownloadStringResult(null, kind, message, httpStatusCode);
+    }
+
+    /// <summary>Short concrete reason such as "HTTP 403" or "timeout after 30s".</summary>
+    public string FailureDisplayReason
+    {
+        get
+        {
+            if (FailureKind == DownloadFailureKind.HttpStatus && HttpStatusCode is > 0)
+            {
+                return $"HTTP {HttpStatusCode.Value}";
+            }
+            if (ErrorMessage.IsNotEmpty())
+            {
+                return ErrorMessage.Trim();
+            }
+            return FailureKind switch
+            {
+                DownloadFailureKind.Timeout => $"timeout after {(int)Global.ProxyFetch.TotalSeconds}s",
+                DownloadFailureKind.EmptyResponse => "empty response",
+                DownloadFailureKind.InvalidUrl => "invalid URL",
+                DownloadFailureKind.Network => "network error",
+                _ => string.Empty,
+            };
+        }
+    }
+}
+
 /// <summary>
 ///     Download
 /// </summary>
@@ -268,59 +328,109 @@ public class DownloadService : IDisposable
     public async Task<string?> TryDownloadString(string url,
         CancellationToken cancellationToken = default)
     {
-        try
-        {
-            var result1 = await DownloadStringAsync(url, cancellationToken);
-            if (result1.IsNotEmpty())
-            {
-                return result1;
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Logging.SaveLog(_tag, ex);
-            Error?.Invoke(this, new ErrorEventArgs(ex));
-            if (ex.InnerException != null)
-            {
-                Error?.Invoke(this, new ErrorEventArgs(ex.InnerException));
-            }
-        }
-
-        try
-        {
-            var result2 = await DownloadStringViaDownloader(url, cancellationToken);
-            if (result2.IsNotEmpty())
-            {
-                return result2;
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Logging.SaveLog(_tag, ex);
-            Error?.Invoke(this, new ErrorEventArgs(ex));
-            if (ex.InnerException != null)
-            {
-                Error?.Invoke(this, new ErrorEventArgs(ex.InnerException));
-            }
-        }
-
-        return null;
+        var result = await TryDownloadStringDetailedAsync(url, cancellationToken);
+        return result.Content;
     }
 
     /// <summary>
-    ///     Downloads string content via HttpClient.
+    ///     Tries both downloaders (through this instance's handler/proxy) and
+    ///     reports the concrete failure when neither succeeds: HTTP status,
+    ///     timeout, empty response or the network error message.
     /// </summary>
-    private async Task<string?> DownloadStringAsync(string url,
+    public async Task<DownloadStringResult> TryDownloadStringDetailedAsync(string url,
         CancellationToken cancellationToken = default)
     {
+        var first = await DownloadStringAttemptAsync(url, cancellationToken);
+        if (first.Success)
+        {
+            return first;
+        }
+
+        var second = await DownloadStringViaDownloaderAttemptAsync(url, cancellationToken);
+        if (second.Success)
+        {
+            return second;
+        }
+
+        return ChooseFailure(first, second);
+    }
+
+    private static DownloadStringResult ChooseFailure(DownloadStringResult first, DownloadStringResult second)
+    {
+        // Prefer the most concrete reason: an HTTP status is more useful
+        // than a secondary connection error, and a timeout beats a generic
+        // empty/unknown failure from the fallback downloader.
+        if (first.FailureKind == DownloadFailureKind.HttpStatus)
+        {
+            return first;
+        }
+        if (second.FailureKind == DownloadFailureKind.HttpStatus)
+        {
+            return second;
+        }
+        if (first.FailureKind == DownloadFailureKind.Timeout)
+        {
+            return first;
+        }
+        if (second.FailureKind == DownloadFailureKind.Timeout)
+        {
+            return second;
+        }
+        return second.FailureKind != DownloadFailureKind.EmptyResponse ? second : first;
+    }
+
+    private void LogDownloadError(Exception ex)
+    {
+        Logging.SaveLog(_tag, ex);
+        Error?.Invoke(this, new ErrorEventArgs(ex));
+        if (ex.InnerException != null)
+        {
+            Error?.Invoke(this, new ErrorEventArgs(ex.InnerException));
+        }
+    }
+
+    private static DownloadStringResult ClassifyDownloadException(Exception ex, bool isTimeout)
+    {
+        for (Exception? current = ex; current != null; current = current.InnerException)
+        {
+            if (current is HttpRequestException hre && hre.StatusCode.HasValue)
+            {
+                var statusCode = hre.StatusCode.Value;
+                return DownloadStringResult.Failure(
+                    DownloadFailureKind.HttpStatus, $"HTTP {(int)statusCode}", (int)statusCode);
+            }
+        }
+
+        if (isTimeout || ex is TimeoutException or TaskCanceledException)
+        {
+            return DownloadStringResult.Failure(
+                DownloadFailureKind.Timeout, $"timeout after {(int)Global.ProxyFetch.TotalSeconds}s");
+        }
+
+        var kind = ex is UriFormatException or ArgumentException
+            ? DownloadFailureKind.InvalidUrl
+            : DownloadFailureKind.Network;
+        var message = ex.Message?.Trim();
+        if (message.IsNotEmpty())
+        {
+            var firstLine = message.Split('\n', '\r')[0].Trim();
+            if (firstLine.Length > 160)
+            {
+                firstLine = firstLine[..160].TrimEnd();
+            }
+            return DownloadStringResult.Failure(kind, firstLine);
+        }
+        return DownloadStringResult.Failure(kind, null);
+    }
+
+    /// <summary>
+    ///     Downloads string content via HttpClient, capturing the concrete
+    ///     failure (HTTP status / timeout / network error) for the caller.
+    /// </summary>
+    private async Task<DownloadStringResult> DownloadStringAttemptAsync(string url,
+        CancellationToken cancellationToken = default)
+    {
+        using var timeoutCts = new CancellationTokenSource();
         try
         {
             using var client = new HttpClient(GetHandler(), false);
@@ -333,11 +443,13 @@ public class DownloadService : IDisposable
                     new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", Utils.Base64Encode(uri.UserInfo));
             }
 
-            using var timeoutCts = new CancellationTokenSource();
             timeoutCts.CancelAfter(Global.ProxyFetch);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
-            return await client.GetStringAsync(url, linkedCts.Token);
+            var content = await client.GetStringAsync(url, linkedCts.Token);
+            return content.IsNotEmpty()
+                ? DownloadStringResult.Ok(content)
+                : DownloadStringResult.Failure(DownloadFailureKind.EmptyResponse, "empty response");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -345,21 +457,16 @@ public class DownloadService : IDisposable
         }
         catch (Exception ex)
         {
-            Logging.SaveLog(_tag, ex);
-            Error?.Invoke(this, new ErrorEventArgs(ex));
-            if (ex.InnerException != null)
-            {
-                Error?.Invoke(this, new ErrorEventArgs(ex.InnerException));
-            }
+            LogDownloadError(ex);
+            return ClassifyDownloadException(ex, timeoutCts.IsCancellationRequested);
         }
-
-        return null;
     }
 
     /// <summary>
-    ///     Downloads string content via DownloaderHelper.
+    ///     Downloads string content via DownloaderHelper (same handler/proxy
+    ///     as the HttpClient attempt), capturing the concrete failure.
     /// </summary>
-    private async Task<string?> DownloadStringViaDownloader(string url,
+    private async Task<DownloadStringResult> DownloadStringViaDownloaderAttemptAsync(string url,
         CancellationToken cancellationToken = default)
     {
         try
@@ -367,7 +474,9 @@ public class DownloadService : IDisposable
             var result =
                 await DownloaderHelper.DownloadStringAsync(url,
                     cancellationToken);
-            return result;
+            return result.IsNotEmpty()
+                ? DownloadStringResult.Ok(result)
+                : DownloadStringResult.Failure(DownloadFailureKind.EmptyResponse, "empty response");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -375,14 +484,9 @@ public class DownloadService : IDisposable
         }
         catch (Exception ex)
         {
-            Logging.SaveLog(_tag, ex);
-            Error?.Invoke(this, new ErrorEventArgs(ex));
-            if (ex.InnerException != null)
-            {
-                Error?.Invoke(this, new ErrorEventArgs(ex.InnerException));
-            }
+            LogDownloadError(ex);
+            return ClassifyDownloadException(ex, isTimeout: false);
         }
-        return null;
     }
 
     /// <summary>

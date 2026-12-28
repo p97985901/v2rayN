@@ -154,19 +154,34 @@
                             Binding="{Binding SubRemarks}"
                             ExName="SubRemarks"
                             Header="{x:Static resx:ResUI.LvSubscription}" />
-                        <base:MyDGTextColumn
+                        <base:MyDGTemplateColumn
                             Width="170"
-                            Binding="{Binding DelayVal}"
                             ExName="Delay"
                             Header="{x:Static resx:ResUI.LvTestDelay}"
                             SortMemberPath="Delay">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="{x:Type TextBlock}">
-                                    <Setter Property="HorizontalAlignment" Value="Right" />
-                                    <Setter Property="Foreground" Value="{Binding Delay, Converter={StaticResource DelayColorConverter}}" />
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </base:MyDGTextColumn>
+                            <base:MyDGTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel
+                                        Margin="0,0,4,0"
+                                        HorizontalAlignment="Right"
+                                        Orientation="Horizontal">
+                                        <Image
+                                            Width="24"
+                                            Height="18"
+                                            Margin="0,0,6,0"
+                                            VerticalAlignment="Center"
+                                            SnapsToDevicePixels="True"
+                                            Source="{Binding ExitCountryCode, Converter={StaticResource CountryFlagImageConverter}}"
+                                            Stretch="Fill"
+                                            Visibility="{Binding ExitCountryCode, Converter={StaticResource CountryFlagVisibilityConverter}}" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Foreground="{Binding Delay, Converter={StaticResource DelayColorConverter}}"
+                                            Text="{Binding DelayVal, Converter={StaticResource StripFlagEmojiConverter}}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </base:MyDGTemplateColumn.CellTemplate>
+                        </base:MyDGTemplateColumn>
                         <base:MyDGTextColumn
                             Width="100"
                             Binding="{Binding SpeedVal}"

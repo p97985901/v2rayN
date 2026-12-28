@@ -168,6 +168,13 @@ public static class ConfigTextHandler
         {
             config.SpeedTestItem.SpeedPingTestUrl = Global.SpeedPingTestUrls.First();
         }
+        // Only a missing/null value ("never configured") gets the default
+        // geo-IP URL. An explicit empty string is kept: it is the selectable
+        // disabled option in settings and must not be silently re-enabled.
+        if (config.SpeedTestItem.IPAPIUrl == null)
+        {
+            config.SpeedTestItem.IPAPIUrl = Global.DefaultIPAPIUrl;
+        }
         config.SpeedTestItem.MixedConcurrencyCount = Math.Max(config.SpeedTestItem.MixedConcurrencyCount, Global.SpeedTestConcurrencyCountMin);
         if (config.SpeedTestItem.UdpTestTarget.IsNullOrEmpty())
         {

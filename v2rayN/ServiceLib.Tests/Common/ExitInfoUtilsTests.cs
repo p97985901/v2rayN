@@ -253,6 +253,57 @@ public class ExitInfoUtilsTests
         await (fake.ToExitInfo() == null).Should().BeTrue();
     }
 
+    [Test]
+    public async Task FormatUnknownExitLine_WithReason_ShouldShowConcreteReason()
+    {
+        var line = ExitInfoFormatter.FormatUnknownExitLine("HTTP 403",
+            unknownLabel: "出口未知", reasonFormat: "出口未知（{0}）");
+        await line.Should().BeEqualTo("出口未知（HTTP 403）");
+
+        var bare = ExitInfoFormatter.FormatUnknownExitLine(null,
+            unknownLabel: "出口未知", reasonFormat: "出口未知（{0}）");
+        await bare.Should().BeEqualTo("出口未知");
+    }
+
+    [Test]
+    public async Task ExitLookupResult_Failure_ShouldFormatAndKeepReason()
+    {
+        var lookup = ExitLookupResult.Failure(ExitLookupFailureKind.HttpStatus, "HTTP 403",
+            sourceUrl: "https://api.ip.sb/geoip", httpStatusCode: 403);
+        await lookup.Success.Should().BeFalse();
+        await lookup.FailureDisplayReason.Should().BeEqualTo("HTTP 403");
+        var line = lookup.FormatIpInfoLine();
+        await line.Should().Contain("403");
+        await line.Should().NotBeEqualTo(ExitInfoFormatter.ExitUnknownLabel);
+        // A stored unknown-with-reason line survives a reload verbatim.
+        await ExitInfoFormatter.FormatStoredIpInfo(line).Should().BeEqualTo(line);
+    }
+
+    [Test]
+    public async Task EffectiveIPApiUrl_NullUsesDefault_EmptyStaysDisabled()
+    {
+        await ConnectionHandler.GetEffectiveIPApiUrl(null).Should().BeEqualTo(Global.DefaultIPAPIUrl);
+        await ConnectionHandler.GetEffectiveIPApiUrl("").Should().BeEqualTo("");
+        await ConnectionHandler.IsIPApiEnabled(null).Should().BeTrue();
+        await ConnectionHandler.IsIPApiEnabled("").Should().BeFalse();
+        await ConnectionHandler.IsIPApiEnabled(" ").Should().BeFalse();
+        await ConnectionHandler.ShouldShowIpInfoColumn(null, hideColumnIpInfo: false).Should().BeTrue();
+        await ConnectionHandler.ShouldShowIpInfoColumn("", hideColumnIpInfo: false).Should().BeFalse();
+        await ConnectionHandler.ShouldShowIpInfoColumn(Global.DefaultIPAPIUrl, hideColumnIpInfo: true).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task SpeedTestItem_MissingIPApiUrlDefaults_ExplicitEmptyStaysDisabled()
+    {
+        await new SpeedTestItem().IPAPIUrl.Should().BeEqualTo(Global.DefaultIPAPIUrl);
+
+        var missing = JsonUtils.Deserialize<SpeedTestItem>("{}");
+        await missing!.IPAPIUrl.Should().BeEqualTo(Global.DefaultIPAPIUrl);
+
+        var disabled = JsonUtils.Deserialize<SpeedTestItem>("{\"IPAPIUrl\":\"\"}");
+        await disabled!.IPAPIUrl.Should().BeEqualTo("");
+    }
+
     private static object LocationInfo(string? locationCountryCode, string? locationCountry, string? locationCity)
     {
         var type = typeof(ConnectionHandler).Assembly.GetType("ServiceLib.Models.Dto.LocationInfo")!;

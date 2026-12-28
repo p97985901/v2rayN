@@ -734,9 +734,11 @@ public class Global
         @"https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
     ];
 
+    public const string DefaultIPAPIUrl = @"https://api.ip.sb/geoip";
+
     public static readonly List<string> IPAPIUrls =
     [
-        @"https://api.ip.sb/geoip",
+        DefaultIPAPIUrl,
         @"https://api-ipv4.ip.sb/geoip",
         @"https://api-ipv6.ip.sb/geoip",
         @"https://api.ipapi.is",

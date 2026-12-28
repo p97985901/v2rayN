@@ -156,7 +156,9 @@ public class SpeedTestItem
     public string SpeedTestUrl { get; set; }
     public string SpeedPingTestUrl { get; set; }
     public int MixedConcurrencyCount { get; set; }
-    public string IPAPIUrl { get; set; }
+    // Null/missing means "never configured" and loads as the default
+    // geo-IP URL; an explicit empty string is the user's disabled choice.
+    public string IPAPIUrl { get; set; } = Global.DefaultIPAPIUrl;
     public string UdpTestTarget { get; set; }
     public int? SpeedTestPageSize { get; set; }
     public int? SpeedTestDelayInterval { get; set; }

@@ -86,7 +86,7 @@ public partial class ProfilesSelectWindow
             return;
         }
 
-        var colName = ((MyDGTextColumn)colHeader.Column).ExName;
+        var colName = ((IMyDGColumn)colHeader.Column).ExName;
         ViewModel?.SortServer(colName);
     }
 

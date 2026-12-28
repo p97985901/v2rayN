@@ -119,10 +119,45 @@ public class SpeedtestRealDelayBestTests
             null, null, null)!;
     }
 
+    [Test]
+    public async Task EmitBestDelay_FailedExitLookup_ShouldKeepConcreteReason()
+    {
+        var prefix = Guid.NewGuid().ToString("N");
+        var bestId = $"{prefix}-best";
+        var failedLookup = ExitLookupResult.Failure(ExitLookupFailureKind.HttpStatus, "HTTP 403",
+            sourceUrl: "https://api.ip.sb/geoip", httpStatusCode: 403);
+
+        var results = new List<SpeedTestResult>();
+        var service = new SpeedtestService(CoreConfigTestFactory.CreateConfig(), result =>
+        {
+            results.Add(result);
+            return Task.CompletedTask;
+        });
+        var collector = CreateCollector();
+        RecordLookup(collector, bestId, 80, failedLookup);
+        RecordLookup(collector, $"{prefix}-other", 300, null);
+
+        await InvokeEmitBest(service, collector);
+
+        await results.Count.Should().BeEqualTo(1);
+        var best = results[0];
+        await best.IsBestDelay.Should().BeTrue();
+        await (best.ExitIp == null).Should().BeTrue();
+        await best.IpInfo.Should().Contain("403");
+        await best.Delay.Should().Contain("80 ms");
+        await best.Delay.Should().Contain("★");
+    }
+
     private static void Record(object collector, string indexId, int storedDelay, ExitInfo? exit)
     {
+        RecordLookup(collector, indexId, storedDelay,
+            exit == null ? null : ExitLookupResult.FromExit(exit));
+    }
+
+    private static void RecordLookup(object collector, string indexId, int storedDelay, ExitLookupResult? lookup)
+    {
         var method = collector.GetType().GetMethod("Record")!;
-        method.Invoke(collector, [indexId, storedDelay, exit]);
+        method.Invoke(collector, [indexId, storedDelay, lookup]);
     }
 
     private static async Task InvokeEmitBest(SpeedtestService service, object collector)

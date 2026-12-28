@@ -517,7 +517,7 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         RealDelayCollector? collector = null)
     {
         var storedDelay = RealDelayUtils.FailedStoredDelay;
-        ExitInfo? exit = null;
+        ExitLookupResult? exitLookup = null;
         var hideIpInfo = _config?.UiItem?.HideColumnIpInfo ?? false;
         try
         {
@@ -537,16 +537,16 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 
             if (!hideIpInfo && measurement.MedianMs is > 0)
             {
-                exit = await FetchExitInfoAsync(it.Port, ct);
+                exitLookup = await FetchExitInfoAsync(it.Port, ct);
             }
 
             ProfileExManager.Instance.SetTestDelay(it.IndexId, storedDelay);
             if (!hideIpInfo)
             {
-                ProfileExManager.Instance.SetTestExitInfo(it.IndexId, exit);
+                ProfileExManager.Instance.SetTestExitLookup(it.IndexId, exitLookup);
             }
-            collector?.Record(it.IndexId, storedDelay, hideIpInfo ? null : exit);
-            await UpdateRealDelayFunc(it.IndexId, storedDelay, hideIpInfo ? null : exit);
+            collector?.Record(it.IndexId, storedDelay, hideIpInfo ? null : exitLookup);
+            await UpdateRealDelayFunc(it.IndexId, storedDelay, hideIpInfo ? null : exitLookup);
 
             completedIds.TryAdd(it.IndexId, 0);
         }
@@ -570,8 +570,16 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         return storedDelay;
     }
 
-    private async Task<ExitInfo?> FetchExitInfoAsync(int port, CancellationToken ct)
+    /// <summary>
+    /// Fetches the real exit through this line's own local proxy port. The
+    /// handler is pinned to 127.0.0.1:{port} of the test core for this line,
+    /// so the geo-IP request cannot be rerouted through the system proxy or
+    /// a TUN/global route and report some other exit. Failures are logged
+    /// with their concrete reason and returned for display in the list.
+    /// </summary>
+    private async Task<ExitLookupResult> FetchExitInfoAsync(int port, CancellationToken ct)
     {
+        var configuredUrl = _config?.SpeedTestItem?.IPAPIUrl;
         try
         {
             using var handler = HttpClientHelper.CreateProxySocketsHttpHandler(port, new());
@@ -580,8 +588,14 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
                 Handler = handler,
                 DisposeHandler = false,
             };
-            var ipInfo = await ConnectionHandler.GetIPInfo(downloadHandle, ct);
-            return ipInfo?.ToExitInfo();
+            var lookup = await ConnectionHandler.GetExitLookup(downloadHandle, configuredUrl, ct);
+            if (lookup.Exit == null)
+            {
+                Logging.SaveLog(
+                    $"Real exit lookup failed via proxy port {port}: {lookup.FormatIpInfoLine()} " +
+                    $"(kind={lookup.FailureKind}, url={lookup.SourceUrl ?? ConnectionHandler.GetEffectiveIPApiUrl(configuredUrl)})");
+            }
+            return lookup;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -590,13 +604,15 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
-            return null;
+            return ExitLookupResult.Failure(ExitLookupFailureKind.Unknown, ex.Message?.Trim(),
+                sourceUrl: ConnectionHandler.GetEffectiveIPApiUrl(configuredUrl));
         }
     }
 
-    private async Task UpdateRealDelayFunc(string indexId, int storedDelay, ExitInfo? exit, bool isBest = false)
+    private async Task UpdateRealDelayFunc(string indexId, int storedDelay, ExitLookupResult? lookup, bool isBest = false)
     {
         var hideIpInfo = _config?.UiItem?.HideColumnIpInfo ?? false;
+        var exit = lookup?.Exit;
         await _updateFunc?.Invoke(new SpeedTestResult
         {
             IndexId = indexId,
@@ -607,7 +623,9 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
             ExitIp = exit?.Ip,
             ExitCountryCode = exit?.CountryCode,
             ExitCity = exit?.City,
-            IpInfo = hideIpInfo ? ResUI.SpeedtestingSkip : ExitInfoFormatter.FormatExitLine(exit),
+            IpInfo = hideIpInfo
+                ? ResUI.SpeedtestingSkip
+                : lookup?.FormatIpInfoLine() ?? ExitInfoFormatter.FormatExitLine(exit),
         });
     }
 
@@ -621,8 +639,8 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         }
 
         ProfileExManager.Instance.SetBestDelay(bestId, collector.Delays.Keys);
-        var exit = collector.TryGetExit(bestId, out var bestExit) ? bestExit : null;
-        await UpdateRealDelayFunc(bestId, collector.Delays[bestId], exit, isBest: true);
+        var lookup = collector.TryGetLookup(bestId, out var bestLookup) ? bestLookup : null;
+        await UpdateRealDelayFunc(bestId, collector.Delays[bestId], lookup, isBest: true);
     }
 
     private async Task DoSpeedTest(ServerTestItem it,
@@ -761,24 +779,31 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
 internal sealed class RealDelayCollector
 {
     private readonly ConcurrentDictionary<string, int> _delays = new();
-    private readonly ConcurrentDictionary<string, ExitInfo?> _exits = new();
+    private readonly ConcurrentDictionary<string, ExitLookupResult?> _lookups = new();
 
     public IReadOnlyDictionary<string, int> Delays => _delays;
 
     public string? BestId => RealDelayUtils.FindBestDelayId(_delays);
 
-    public void Record(string indexId, int storedDelay, ExitInfo? exit)
+    public void Record(string indexId, int storedDelay, ExitLookupResult? lookup)
     {
         if (indexId.IsNullOrEmpty())
         {
             return;
         }
         _delays[indexId] = storedDelay;
-        _exits[indexId] = exit;
+        _lookups[indexId] = lookup;
+    }
+
+    public bool TryGetLookup(string indexId, out ExitLookupResult? lookup)
+    {
+        return _lookups.TryGetValue(indexId, out lookup);
     }
 
     public bool TryGetExit(string indexId, out ExitInfo? exit)
     {
-        return _exits.TryGetValue(indexId, out exit);
+        var found = _lookups.TryGetValue(indexId, out var lookup);
+        exit = lookup?.Exit;
+        return found;
     }
 }

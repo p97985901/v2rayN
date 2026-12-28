@@ -188,6 +188,24 @@ public class ProfileExManager
     }
 
     /// <summary>
+    /// Stores a full exit lookup through one line: the structured public
+    /// exit when observed, otherwise the IpInfo display line carries the
+    /// concrete failure reason ("出口未知（HTTP 403）", timeout, filtered
+    /// fake/private address, …) instead of a bare "出口未知".
+    /// </summary>
+    public void SetTestExitLookup(string indexId, ExitLookupResult? lookup)
+    {
+        var profileEx = GetProfileExItem(indexId);
+        var exit = lookup?.Exit;
+
+        profileEx.ExitIp = exit?.Ip;
+        profileEx.ExitCountryCode = exit?.CountryCode;
+        profileEx.ExitCity = exit?.City;
+        profileEx.IpInfo = lookup?.FormatIpInfoLine() ?? ExitInfoFormatter.FormatExitLine(exit);
+        IndexIdEnqueue(indexId);
+    }
+
+    /// <summary>
     /// Marks exactly one of the candidate lines as the fastest real-delay
     /// line and clears the best flag on all other candidates.
     /// </summary>

@@ -711,7 +711,8 @@ public partial class MainWindowViewModel : MyReactiveObject
                 await ProfilesViewModel.SetSpeedTestResult(new()
                 {
                     IndexId = profileItem.IndexId,
-                    IpInfo = result.Exit?.FormatExitLine()
+                    IpInfo = result.ExitLookup?.FormatIpInfoLine()
+                        ?? result.Exit?.FormatExitLine()
                         ?? (result.Time != 0 ? ExitInfoFormatter.ExitUnknownLabel : result.Ip),
                     Delay = result.Time != 0 ? result.Time.ToString() : null,
                     DelayMs = result.Time,

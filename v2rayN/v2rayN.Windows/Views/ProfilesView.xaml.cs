@@ -209,7 +209,7 @@ public partial class ProfilesView
             return;
         }
 
-        var colName = ((MyDGTextColumn)colHeader.Column).ExName;
+        var colName = ((IMyDGColumn)colHeader.Column).ExName;
         ViewModel?.SortServer(colName);
     }
 
@@ -334,7 +334,7 @@ public partial class ProfilesView
             var displayIndex = 0;
             foreach (var item in lvColumnItem)
             {
-                foreach (var item2 in lstProfiles.Columns.Cast<MyDGTextColumn>())
+                foreach (var item2 in lstProfiles.Columns.Cast<IMyDGColumn>())
                 {
                     if (item2.ExName == item.Name)
                     {
@@ -353,7 +353,7 @@ public partial class ProfilesView
                         }
                         if (item.Name.Equals("IpInfo", StringComparison.CurrentCultureIgnoreCase))
                         {
-                            item2.Visibility = _config.SpeedTestItem.IPAPIUrl.IsNotEmpty() && !_config.UiItem.HideColumnIpInfo ? Visibility.Visible : Visibility.Hidden;
+                            item2.Visibility = ConnectionHandler.ShouldShowIpInfoColumn(_config.SpeedTestItem.IPAPIUrl, _config.UiItem.HideColumnIpInfo) ? Visibility.Visible : Visibility.Hidden;
                         }
                     }
                 }
@@ -370,7 +370,7 @@ public partial class ProfilesView
         try
         {
             List<ColumnItem> lvColumnItem = [];
-            foreach (var item2 in lstProfiles.Columns.Cast<MyDGTextColumn>())
+            foreach (var item2 in lstProfiles.Columns.Cast<IMyDGColumn>())
             {
                 lvColumnItem.Add(new()
                 {

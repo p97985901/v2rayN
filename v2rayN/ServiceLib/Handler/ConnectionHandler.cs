@@ -13,31 +13,32 @@ public static class ConnectionHandler
         var time = measurement.StoredDelay;
         string ip;
         ExitInfo? exit = null;
+        ExitLookupResult? lookup = null;
         if (measurement.MedianMs is > 0)
         {
-            var ipInfo = await GetIPInfoResult();
-            exit = ipInfo?.ToExitInfo();
-            ip = exit?.FormatExitLine() ?? ExitInfoFormatter.ExitUnknownLabel;
+            lookup = await GetIPInfoLookupResult();
+            exit = lookup.Exit;
+            ip = lookup.FormatIpInfoLine();
         }
         else
         {
             ip = Global.None;
         }
 
-        return new AvailabilityCheckResult(time, ip, exit);
+        return new AvailabilityCheckResult(time, ip, exit, lookup);
     }
 
     /// <summary>
-    /// Gets the raw geo-IP result using the default local proxy.
+    /// Gets the real-exit lookup result using the default local proxy.
     /// </summary>
-    private static async Task<IpInfoResult?> GetIPInfoResult()
+    private static async Task<ExitLookupResult> GetIPInfoLookupResult()
     {
         using var downloadHandle = new DownloadService
         {
             Handler = HttpClientHelper.CreateSocketsHttpHandler(true, new()),
             DisposeHandler = true,
         };
-        return await GetIPInfo(downloadHandle);
+        return await GetExitLookup(downloadHandle);
     }
 
     /// <summary>
@@ -140,38 +141,183 @@ public static class ConnectionHandler
         }
     }
 
+    /// <summary>
+    /// The geo-IP URL to actually use. A null configured value means
+    /// "never configured" (fresh install / missing config property) and
+    /// falls back to the default API; an explicit empty string is the
+    /// selectable disabled option and stays empty.
+    /// </summary>
+    public static string? GetEffectiveIPApiUrl(string? configuredUrl)
+    {
+        return configuredUrl ?? Global.DefaultIPAPIUrl;
+    }
+
+    public static bool IsIPApiEnabled(string? configuredUrl)
+    {
+        return GetEffectiveIPApiUrl(configuredUrl).IsNotEmpty();
+    }
+
+    public static bool ShouldShowIpInfoColumn(string? configuredUrl, bool hideColumnIpInfo)
+    {
+        return !hideColumnIpInfo && IsIPApiEnabled(configuredUrl);
+    }
+
+    /// <summary>
+    /// Ordered geo-IP candidates for one lookup: the configured URL first,
+    /// then the built-in defaults, all fetched through the same handler
+    /// (i.e. the current line's own proxy port). An explicitly disabled
+    /// configuration (empty string) yields no candidates.
+    /// </summary>
+    internal static List<string> GetExitLookupUrls(string? configuredUrl)
+    {
+        var effective = GetEffectiveIPApiUrl(configuredUrl);
+        if (effective.IsNullOrEmpty())
+        {
+            return [];
+        }
+
+        var urls = new List<string> { effective.Trim() };
+        foreach (var fallback in Global.IPAPIUrls)
+        {
+            if (fallback.IsNotEmpty() && !urls.Contains(fallback, StringComparer.OrdinalIgnoreCase))
+            {
+                urls.Add(fallback);
+            }
+        }
+        return urls;
+    }
+
     public static async Task<IpInfoResult?> GetIPInfo(DownloadService downloadHandle, CancellationToken cancellationToken = default)
     {
+        var configuredUrl = ConfigTextHandler.Config?.SpeedTestItem?.IPAPIUrl;
+        return await GetIPInfo(downloadHandle, configuredUrl, cancellationToken);
+    }
+
+    public static async Task<IpInfoResult?> GetIPInfo(DownloadService downloadHandle, string? configuredUrl,
+        CancellationToken cancellationToken = default)
+    {
+        var lookup = await GetExitLookup(downloadHandle, configuredUrl, cancellationToken);
+        return lookup.RawInfo;
+    }
+
+    /// <summary>
+    /// Real-exit lookup through the supplied download handle's handler —
+    /// for per-line speed tests that is the line's own local proxy port, so
+    /// neither the system proxy nor a TUN/global route can substitute a
+    /// different exit. Tries the configured geo-IP URL, then the built-in
+    /// fallbacks, until a public exit with a country is observed.
+    /// </summary>
+    public static async Task<ExitLookupResult> GetExitLookup(DownloadService downloadHandle,
+        CancellationToken cancellationToken = default)
+    {
+        var configuredUrl = ConfigTextHandler.Config?.SpeedTestItem?.IPAPIUrl;
+        return await GetExitLookup(downloadHandle, configuredUrl, cancellationToken);
+    }
+
+    public static async Task<ExitLookupResult> GetExitLookup(DownloadService downloadHandle, string? configuredUrl,
+        CancellationToken cancellationToken = default)
+    {
+        var urls = GetExitLookupUrls(configuredUrl);
+        if (urls.Count == 0)
+        {
+            return ExitLookupResult.Failure(
+                ExitLookupFailureKind.Disabled, "IP API URL not configured", sourceUrl: configuredUrl);
+        }
         try
         {
-            var url = ConfigTextHandler.Config.SpeedTestItem.IPAPIUrl;
-            if (url.IsNullOrEmpty())
-            {
-                return null;
-            }
-
-            var result = await downloadHandle.TryDownloadString(url, cancellationToken);
-            if (result == null)
-            {
-                return null;
-            }
-
-            var ipInfo = JsonUtils.Deserialize<IPAPIInfo>(result);
-            if (ipInfo == null)
-            {
-                return null;
-            }
-
-            return IpInfoResultFrom(ipInfo);
+            return await GetExitLookupFromUrls(downloadHandle, urls, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            return null;
+            Logging.SaveLog(_tag, ex);
+            return ExitLookupResult.Failure(ExitLookupFailureKind.Unknown, ex.Message?.Trim(),
+                sourceUrl: urls.FirstOrDefault());
         }
+    }
+
+    internal static async Task<ExitLookupResult> GetExitLookupFromUrls(DownloadService downloadHandle,
+        IReadOnlyList<string> urls, CancellationToken cancellationToken = default)
+    {
+        ExitLookupResult? firstFailure = null;
+        ExitLookupResult? partialExit = null;
+        IpInfoResult? firstRawInfo = null;
+
+        foreach (var url in urls)
+        {
+            var download = await downloadHandle.TryDownloadStringDetailedAsync(url, cancellationToken);
+            var lookup = LookupFromDownloadResult(download, url);
+            firstRawInfo ??= lookup.RawInfo;
+
+            if (lookup.Exit?.CountryCode.IsNotEmpty() == true)
+            {
+                return lookup;
+            }
+            if (lookup.Exit != null)
+            {
+                // Public IP but no usable country yet: keep it as a partial
+                // result and let later candidates try to supply the country.
+                partialExit ??= lookup;
+                continue;
+            }
+            firstFailure ??= lookup;
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if (partialExit != null)
+        {
+            return partialExit;
+        }
+        if (firstFailure != null)
+        {
+            return firstFailure.RawInfo == null && firstRawInfo != null
+                ? firstFailure with { RawInfo = firstRawInfo }
+                : firstFailure;
+        }
+        return ExitLookupResult.Failure(ExitLookupFailureKind.Unknown, "no geo-IP URL configured");
+    }
+
+    private static ExitLookupResult LookupFromDownloadResult(DownloadStringResult download, string url)
+    {
+        if (!download.Success)
+        {
+            var kind = download.FailureKind switch
+            {
+                DownloadFailureKind.Timeout => ExitLookupFailureKind.Timeout,
+                DownloadFailureKind.HttpStatus => ExitLookupFailureKind.HttpStatus,
+                DownloadFailureKind.EmptyResponse => ExitLookupFailureKind.EmptyResponse,
+                DownloadFailureKind.InvalidUrl => ExitLookupFailureKind.InvalidResponse,
+                _ => ExitLookupFailureKind.Network,
+            };
+            return ExitLookupResult.Failure(kind, download.FailureDisplayReason,
+                sourceUrl: url, httpStatusCode: download.HttpStatusCode);
+        }
+
+        var ipInfo = JsonUtils.Deserialize<IPAPIInfo>(download.Content);
+        if (ipInfo == null)
+        {
+            return ExitLookupResult.Failure(ExitLookupFailureKind.InvalidResponse,
+                "invalid JSON response", sourceUrl: url);
+        }
+
+        var raw = IpInfoResultFrom(ipInfo);
+        var exit = raw.ToExitInfo();
+        if (exit != null)
+        {
+            return ExitLookupResult.FromExit(exit, raw, url);
+        }
+        if (raw.Ip.IsNullOrEmpty())
+        {
+            return ExitLookupResult.Failure(ExitLookupFailureKind.MissingIp,
+                "no IP in response", raw, url);
+        }
+        var reason = PublicIpUtils.IsFakeIp(raw.Ip)
+            ? $"fake/non-public IP {raw.Ip} filtered"
+            : $"non-public IP {raw.Ip} filtered";
+        return ExitLookupResult.Failure(ExitLookupFailureKind.NonPublicIp, reason, raw, url);
     }
 
     /// <summary>

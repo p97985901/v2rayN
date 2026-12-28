@@ -48,6 +48,84 @@ public sealed record ExitInfo(string Ip, string? CountryCode, string? City)
 }
 
 /// <summary>
+/// Why a real-exit lookup did not produce a public exit. Kept structured so
+/// the UI and logs can show a concrete reason instead of only "出口未知".
+/// </summary>
+public enum ExitLookupFailureKind
+{
+    None,
+    Disabled,
+    Timeout,
+    HttpStatus,
+    Network,
+    EmptyResponse,
+    InvalidResponse,
+    MissingIp,
+    NonPublicIp,
+    Unknown,
+}
+
+/// <summary>
+/// Outcome of one real-exit lookup through a line's own proxy port: either
+/// the filtered public exit, or the raw geo-IP payload plus the concrete
+/// failure reason (HTTP status, timeout, parse failure, filtered address…).
+/// </summary>
+public sealed record ExitLookupResult(
+    ExitInfo? Exit,
+    IpInfoResult? RawInfo = null,
+    ExitLookupFailureKind FailureKind = ExitLookupFailureKind.None,
+    string? FailureReason = null,
+    int? HttpStatusCode = null,
+    string? SourceUrl = null)
+{
+    public bool Success => Exit != null;
+
+    public static ExitLookupResult FromExit(ExitInfo? exit, IpInfoResult? rawInfo = null, string? sourceUrl = null)
+    {
+        return exit == null
+            ? Failure(ExitLookupFailureKind.Unknown, null, rawInfo, sourceUrl)
+            : new ExitLookupResult(exit, rawInfo, ExitLookupFailureKind.None, null, null, sourceUrl);
+    }
+
+    public static ExitLookupResult Failure(ExitLookupFailureKind kind, string? reason,
+        IpInfoResult? rawInfo = null, string? sourceUrl = null, int? httpStatusCode = null)
+    {
+        return new ExitLookupResult(null, rawInfo, kind, reason, httpStatusCode, sourceUrl);
+    }
+
+    /// <summary>The concrete reason text shown after "出口未知" (may be empty).</summary>
+    public string FailureDisplayReason
+    {
+        get
+        {
+            if (FailureReason.IsNotEmpty())
+            {
+                return FailureReason.Trim();
+            }
+            return FailureKind switch
+            {
+                ExitLookupFailureKind.HttpStatus when HttpStatusCode is > 0 => $"HTTP {HttpStatusCode.Value}",
+                ExitLookupFailureKind.Disabled => "IP API URL not configured",
+                ExitLookupFailureKind.Timeout => "timeout",
+                ExitLookupFailureKind.EmptyResponse => "empty response",
+                ExitLookupFailureKind.InvalidResponse => "invalid response",
+                ExitLookupFailureKind.MissingIp => "no IP in response",
+                ExitLookupFailureKind.NonPublicIp => "non-public IP filtered",
+                ExitLookupFailureKind.Network => "network error",
+                _ => string.Empty,
+            };
+        }
+    }
+
+    public string FormatIpInfoLine()
+    {
+        return Exit != null
+            ? Exit.FormatExitLine()
+            : ExitInfoFormatter.FormatUnknownExitLine(FailureDisplayReason);
+    }
+}
+
+/// <summary>
 /// Decides whether an address can be a real public exit IP.
 /// </summary>
 public static class PublicIpUtils
@@ -233,6 +311,25 @@ public static class ExitInfoFormatter
     public static string BestLabel => ResUI.RealDelayBest ?? "最佳";
     public static string ExitUnknownLabel => ResUI.ExitUnknown ?? "出口未知";
 
+    /// <summary>
+    /// "出口未知" plus the concrete lookup failure reason when one is known,
+    /// e.g. "出口未知（HTTP 403）" or "出口未知（non-public IP 198.18.1.1 filtered）".
+    /// </summary>
+    public static string FormatUnknownExitLine(string? failureReason,
+        string? unknownLabel = null, string? reasonFormat = null)
+    {
+        var label = unknownLabel ?? ExitUnknownLabel;
+        var reason = failureReason?.Trim();
+        if (reason.IsNullOrEmpty())
+        {
+            return label;
+        }
+        var format = reasonFormat ?? ResUI.ExitUnknownReasonFormat;
+        return format.IsNotEmpty()
+            ? string.Format(format, reason)
+            : $"{label} ({reason})";
+    }
+
     public static string FormatDelayLine(int storedDelay, string? exitCountryCode, bool isBest = false,
         string? countryDisplayName = null, string? timeoutLabel = null, string? failedLabel = null,
         string? bestLabel = null)
@@ -308,6 +405,14 @@ public static class ExitInfoFormatter
         if (exit != null)
         {
             return exit.FormatExitLine();
+        }
+        // A stored "出口未知（原因）" line already carries the concrete failure
+        // reason (its text may mention the filtered non-public address);
+        // keep it verbatim instead of collapsing it to a bare "出口未知".
+        var trimmed = storedIpInfo.Trim();
+        if (trimmed.StartsWith(ExitUnknownLabel, StringComparison.Ordinal))
+        {
+            return trimmed;
         }
         return ContainsIpAddress(storedIpInfo) ? ExitUnknownLabel : storedIpInfo;
     }
