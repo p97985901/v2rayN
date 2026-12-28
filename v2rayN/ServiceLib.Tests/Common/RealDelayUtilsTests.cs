@@ -61,7 +61,7 @@ public class RealDelayUtilsTests
         });
 
         await calls.Should().BeEqualTo(3);
-        await measurement.Samples.Should().BeEquivalentTo(new[] { 300, 100, 200 }, Comparer<int>.Default);
+        await measurement.Samples.Should().BeEquivalentTo(new[] { 300, 100, 200 }, EqualityComparer<int>.Default);
         await measurement.MedianMs.Should().BeEqualTo(200);
         await measurement.Status.Should().BeEqualTo(RealDelayStatus.Success);
         await measurement.StoredDelay.Should().BeEqualTo(200);
