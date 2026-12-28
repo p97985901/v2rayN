@@ -84,6 +84,50 @@ public class CountrySearchProfileModelsTests
     }
 
     [Test]
+    public async Task ProfileModels_CountryQuery_ShouldMatchRemarksWithoutSpacesOrExit()
+    {
+        TestDatabase.Initialize();
+        CoreConfigTestFactory.BindAppManagerConfig(CoreConfigTestFactory.CreateConfig(ECoreType.Xray));
+        await ProfileExManager.Instance.Init();
+
+        var prefix = Guid.NewGuid().ToString("N");
+        var subId = $"{prefix}-sub-nospace";
+        var gb = CreateProfile($"{prefix}-gb-nospace", subId, "UnitedKingdom-01");
+        var hk = CreateProfile($"{prefix}-hk-nospace", subId, "HongKong专线A");
+        var us = CreateProfile($"{prefix}-us-alias", subId, "America-01");
+
+        await SQLiteHelper.Instance.InsertAllAsync([gb, hk, us]);
+        try
+        {
+            var byGbChinese = await QueryIds(subId, "英国");
+            await byGbChinese.Should().BeEquivalentTo(new[] { gb.IndexId }, StringComparer.Ordinal);
+
+            var byGbEnglish = await QueryIds(subId, "United Kingdom");
+            await byGbEnglish.Should().BeEquivalentTo(new[] { gb.IndexId }, StringComparer.Ordinal);
+
+            var byGbCode = await QueryIds(subId, "GB");
+            await byGbCode.Should().BeEquivalentTo(new[] { gb.IndexId }, StringComparer.Ordinal);
+
+            var byHk = await QueryIds(subId, "香港");
+            await byHk.Should().BeEquivalentTo(new[] { hk.IndexId }, StringComparer.Ordinal);
+
+            var byUs = await QueryIds(subId, "美国");
+            await byUs.Should().BeEquivalentTo(new[] { us.IndexId }, StringComparer.Ordinal);
+
+            var byUsa = await QueryIds(subId, "USA");
+            await byUsa.Should().BeEquivalentTo(new[] { us.IndexId }, StringComparer.Ordinal);
+        }
+        finally
+        {
+            foreach (var profile in new[] { gb, hk, us })
+            {
+                await SQLiteHelper.Instance.DeleteAsync(profile);
+                await SQLiteHelper.Instance.DeleteAsync(new ProfileExItem { IndexId = profile.IndexId });
+            }
+        }
+    }
+
+    [Test]
     public async Task ProfileModels_OriginalSearch_ShouldStillWork()
     {
         TestDatabase.Initialize();

@@ -98,6 +98,7 @@ public static class CountryCatalog
         ["uk"] = "GB",
         ["gbr"] = "GB",
         ["britain"] = "GB",
+        ["british"] = "GB",
         ["greatbritain"] = "GB",
         ["england"] = "GB",
         ["usa"] = "US",
@@ -408,6 +409,31 @@ public static class CountryCatalog
                 || remarks.IndexOf(country.EnglishName, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 codes.Add(country.Code);
+            }
+        }
+
+        // Node names often drop spaces/punctuation in English country names
+        // ("UnitedKingdom-01", "HongKong专线", "America-01", "Britain …"):
+        // match on the compact letter/digit form so those still count as a
+        // country name in the remarks. Short aliases/codes are excluded
+        // here (they are handled as tokens below) to avoid false positives.
+        var compactRemarks = NormalizeNameKey(remarks);
+        if (compactRemarks.Length >= 4)
+        {
+            foreach (var country in Countries)
+            {
+                var englishKey = NormalizeNameKey(country.EnglishName);
+                if (englishKey.Length >= 4 && compactRemarks.Contains(englishKey, StringComparison.Ordinal))
+                {
+                    codes.Add(country.Code);
+                }
+            }
+            foreach (var (alias, aliasCode) in Aliases)
+            {
+                if (alias.Length >= 4 && compactRemarks.Contains(alias, StringComparison.Ordinal))
+                {
+                    codes.Add(aliasCode);
+                }
             }
         }
 

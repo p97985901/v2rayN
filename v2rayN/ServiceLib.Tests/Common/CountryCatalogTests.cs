@@ -75,6 +75,11 @@ public class CountryCatalogTests
     [Arguments("United Kingdom · London", "GB")]
     [Arguments("🇸🇬 Singapore", "SG")]
     [Arguments("HK香港专线", "HK")]
+    [Arguments("UnitedKingdom-01", "GB")]
+    [Arguments("HongKong专线", "HK")]
+    [Arguments("America-01", "US")]
+    [Arguments("Britain · London", "GB")]
+    [Arguments("British node", "GB")]
     public async Task ExtractCodesFromRemarks_ShouldFindFlagCodeAndNames(string remarks, string expectedCode)
     {
         var codes = CountryCatalog.ExtractCodesFromRemarks(remarks);
@@ -105,6 +110,8 @@ public class CountryCatalogTests
         await CountryCatalog.MatchesCountryQuery("英国", "🇬🇧 London 01", null).Should().BeTrue();
         await CountryCatalog.MatchesCountryQuery("GB", "[GB] London", "").Should().BeTrue();
         await CountryCatalog.MatchesCountryQuery("UK", "United Kingdom node", null).Should().BeTrue();
+        await CountryCatalog.MatchesCountryQuery("英国", "UnitedKingdom-01", null).Should().BeTrue();
+        await CountryCatalog.MatchesCountryQuery("GB", "HongKong专线", null).Should().BeFalse();
         await CountryCatalog.MatchesCountryQuery("美国", "🇬🇧 London", null).Should().BeFalse();
         await CountryCatalog.MatchesCountryQuery("香港", "HK香港专线", null).Should().BeTrue();
         await CountryCatalog.MatchesCountryQuery("HK", "🇯🇵 日本", null).Should().BeFalse();
