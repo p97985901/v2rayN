@@ -334,26 +334,26 @@ public partial class ProfilesView
             var displayIndex = 0;
             foreach (var item in lvColumnItem)
             {
-                foreach (var item2 in lstProfiles.Columns.Cast<IMyDGColumn>())
+                foreach (var column in lstProfiles.Columns)
                 {
-                    if (item2.ExName == item.Name)
+                    if (column is IMyDGColumn named && named.ExName == item.Name)
                     {
                         if (item.Width < 0)
                         {
-                            item2.Visibility = Visibility.Hidden;
+                            column.Visibility = Visibility.Hidden;
                         }
                         else
                         {
-                            item2.Width = item.Width;
-                            item2.DisplayIndex = displayIndex++;
+                            column.Width = item.Width;
+                            column.DisplayIndex = displayIndex++;
                         }
                         if (item.Name.StartsWith("to", StringComparison.CurrentCultureIgnoreCase))
                         {
-                            item2.Visibility = _config.GuiItem.EnableStatistics ? Visibility.Visible : Visibility.Hidden;
+                            column.Visibility = _config.GuiItem.EnableStatistics ? Visibility.Visible : Visibility.Hidden;
                         }
                         if (item.Name.Equals("IpInfo", StringComparison.CurrentCultureIgnoreCase))
                         {
-                            item2.Visibility = ConnectionHandler.ShouldShowIpInfoColumn(_config.SpeedTestItem.IPAPIUrl, _config.UiItem.HideColumnIpInfo) ? Visibility.Visible : Visibility.Hidden;
+                            column.Visibility = ConnectionHandler.ShouldShowIpInfoColumn(_config.SpeedTestItem.IPAPIUrl, _config.UiItem.HideColumnIpInfo) ? Visibility.Visible : Visibility.Hidden;
                         }
                     }
                 }
@@ -370,13 +370,17 @@ public partial class ProfilesView
         try
         {
             List<ColumnItem> lvColumnItem = [];
-            foreach (var item2 in lstProfiles.Columns.Cast<IMyDGColumn>())
+            foreach (var column in lstProfiles.Columns)
             {
+                if (column is not IMyDGColumn named)
+                {
+                    continue;
+                }
                 lvColumnItem.Add(new()
                 {
-                    Name = item2.ExName,
-                    Width = (int)(item2.Visibility == Visibility.Visible ? item2.ActualWidth : -1),
-                    Index = item2.DisplayIndex
+                    Name = named.ExName,
+                    Width = (int)(column.Visibility == Visibility.Visible ? column.ActualWidth : -1),
+                    Index = column.DisplayIndex
                 });
             }
             _config.UiItem.MainColumnItem = lvColumnItem;
